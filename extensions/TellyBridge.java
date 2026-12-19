@@ -20,7 +20,7 @@ import wtf.opal.event.impl.game.player.movement.PreMovementPacketEvent;
 import wtf.opal.event.impl.render.Render3DEvent;
 import wtf.opal.event.impl.render.RenderWorldEvent;
 import wtf.opal.event.subscriber.Subscribe;
-import wtf.opal.mixin.MinecraftClientAccessor;
+import wtf.opal.mixin.MinecraftAccessor;
 import wtf.opal.utility.misc.chat.ChatUtility;
 import wtf.opal.utility.player.InventoryUtility;
 import wtf.opal.utility.player.PlayerUtility;
@@ -204,7 +204,7 @@ public final class TellyBridge extends Extension {
         silent = false;
         candidate = null;
         applyRotation();
-        ((MinecraftClientAccessor) mc).setRightClickDelay(0);
+        ((MinecraftAccessor) mc).setRightClickDelay(0);
 
         final float nextYaw;
         final float nextPitch;

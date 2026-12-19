@@ -2797,11 +2797,17 @@ public final class SpeedTelly extends Extension {
 
         public static final BridgeCycle CYCLE = new BridgeCycle();
         static Hold activate, unbraked, flats, queueMissKey, normals;
-        private static boolean normalRun, hopJump, hopAir;
-        private static int hop, hopWait;
-        private static BlockPos hopEnd;
+        private static boolean normalRun, hopJump, hopAir, hopGround;
+        private static final int[] HOP_ORDER = {0, 1, 2, 4, 3};
+        private static final int[] HOP_SHORT = {0, 1, 2};
+        private static int[] hopOrder = HOP_SHORT;
+        private static int hop, hopWait, hopIndex;
+        private static BlockPos hopEnd, hopLedge;
+        private static Direction hopOut;
         private static BridgeAim.Face hopFace;
-        private static double hopHeight, hopEdge;
+        private static double hopHeight;
+        private static float hopBias;
+        private static long hopTurnEnd;
         private static LocalPlayer queuedMissPlayer;
         private static boolean missThisSegment, missedClick;
         private static long missStart = -1, missExit;
@@ -3087,11 +3093,7 @@ public final class SpeedTelly extends Extension {
             if (key != options.keyUp && key != options.keyDown && key != options.keyLeft
                     && key != options.keyRight && key != options.keySprint && key != options.keyJump) return physical;
             if (!held() || !CYCLE.moving()) return physical;
-            if (hop > 0 && hop < 4) {
-                if (key == options.keyDown) return true;
-                if (key == options.keyJump) return hopJump;
-                return false;
-            }
+            if (hop > 0) return hopKey(key, options);
             if (ordinarySpeed && !runner.onGround() && landingCoastAt(tickSample)
                     && key != options.keyJump && key != options.keySprint) return false;
             if (ordinarySpeed && tickSample == approachSideTick && !coastingSpeed() && !placingClassicDiagonal()) {
@@ -4875,9 +4877,14 @@ public final class SpeedTelly extends Extension {
             hopAir = hopJump = false;
             hopWait = 0;
             hopEnd = flat.block(FLAT_BLOCKS);
+            hopLedge = hopEnd;
+            hopIndex = 0;
+            hopOrder = HOP_SHORT;
+            hopOut = bridgeAim.outward();
             hopFace = null;
             hopHeight = random.nextDouble(.3, .75);
-            hopEdge = random.nextDouble(.02, .15);
+            hopBias = (float)random.nextDouble(-3, 3);
+            hopTurnEnd = 0;
             flatLine = null;
             flatEntry = null;
             flatTurnEnd = 0;
@@ -4886,23 +4893,10 @@ public final class SpeedTelly extends Extension {
         }
 
         private static void hopTick(boolean mainHeld) {
-            hopJump = false;
             boolean ground = runner.onGround();
-            if (runner.getY() < hopEnd.getY() + .5) {
+            if (runner.getY() < hopEnd.getY() - .5) {
                 clear();
                 waitForRelease = true;
-                return;
-            }
-            if (hop == 4) {
-                if (!ground) {
-                    clear();
-                    waitForRelease = true;
-                    return;
-                }
-                hop = 0;
-                confirmedLaunch = hopEnd;
-                CYCLE.tick(true, runner.getDeltaMovement().y, false, true, false);
-                startSegment();
                 return;
             }
             if (ground && !mainHeld) {
@@ -4910,47 +4904,134 @@ public final class SpeedTelly extends Extension {
                 return;
             }
             if (hop == 1 && ground) {
-                hop = 2;
-                hopAir = false;
-            }
-            if (hop == 2) {
+                normalJump();
+            } else if (hop == 5 && ground && hopAir) {
+                normalJump();
+            } else if (hop == 5) {
+                hopAir = true;
+            } else if (hop == 2) {
                 if (!ground) hopAir = true;
-                else if (hopAir) hop = 3;
-                else hopJump = true;
-            }
-            if (hop == 3) {
-                hopFace = null;
-                double along = runner.position().subtract(Vec3.atCenterOf(hopEnd)).dot(bridgeAim.outward().getUnitVec3());
-                if (along >= hopEdge) {
-                    hop = 4;
-                    turnForward();
-                } else if (++hopWait > 40) {
+                if (ground && hopAir || hopAir && landingSoon()) {
+                    flick();
+                } else if (ground && ++hopWait > 10) {
                     clear();
                     waitForRelease = true;
+                    return;
                 }
-                return;
+            } else if (hop == 4) {
+                if (ground) hopGround = true;
+                else if (hopGround) sprintAir();
             }
-            hopAim();
+            hopJump = hop == 2 && !hopAir || hop == 4;
+            if (hop != 4 && sample >= hopTurnEnd) hopAim();
+        }
+
+        private static void normalJump() {
+            hop = 2;
+            hopAir = false;
+            hopWait = 0;
+            hopFace = null;
+            hopShape(HOP_SHORT);
+        }
+
+        private static void hopShape(int[] order) {
+            hopLedge = hopEnd;
+            hopIndex = 0;
+            hopOrder = order;
+        }
+
+        private static void flick() {
+            var random = ThreadLocalRandom.current();
+            hop = 4;
+            hopShape(HOP_ORDER);
+            hopGround = runner.onGround();
+            hopFace = null;
+            Vec3 unit = hopOut.getUnitVec3();
+            Vec3 center = Vec3.atCenterOf(hopEnd);
+            double along = runner.position().subtract(center).dot(unit);
+            Vec3 ahead = center.add(unit.scale(along + 3)).subtract(runner.position());
+            float forward = hopOut.toYRot();
+            float aim = (float)Math.toDegrees(Math.atan2(-ahead.x, ahead.z));
+            float yaw = forward + Mth.clamp(Mth.wrapDegrees(aim - forward), -10f, 10f) + (float)random.nextDouble(-2, 2);
+            int ticks = hopGround ? 1 : 2;
+            sweep.begin(sample, STEP * ticks, runner.getYRot(), runner.getXRot(), directedYaw(yaw, returnSign),
+                    (float)random.nextDouble(52, 62));
+            sweep.useEvenSpeed();
+            hopTurnEnd = sample + (long)STEP * ticks;
+        }
+
+        private static void sprintAir() {
+            var random = ThreadLocalRandom.current();
+            hop = 5;
+            hopAir = true;
+            hopFace = null;
+            int ticks = random.nextInt(2, 4);
+            float back = hopOut.toYRot() + 180 + hopBias;
+            sweep.begin(sample, STEP * ticks, runner.getYRot(), runner.getXRot(), directedYaw(back, -returnSign),
+                    (float)random.nextDouble(74, 80));
+            sweep.useEvenSpeed();
+            hopTurnEnd = sample + (long)STEP * ticks;
+        }
+
+        private static int ticksTo(double floor) {
+            double y = runner.getY(), vy = runner.getDeltaMovement().y;
+            for (int n = 1; n <= 20; n++) {
+                y += vy;
+                if (y <= floor) return n;
+                vy = (vy - .08) * .98;
+            }
+            return 20;
+        }
+
+        private static double hopAlong() {
+            return runner.position().subtract(Vec3.atCenterOf(hopEnd)).dot(hopOut.getUnitVec3());
+        }
+
+        private static double hopSpeed() {
+            return runner.getDeltaMovement().dot(hopOut.getUnitVec3());
+        }
+
+        private static boolean landingSoon() {
+            double top = hopEnd.getY() + 1;
+            if (runner.getDeltaMovement().y >= 0 || runner.getY() <= top) return false;
+            int n = ticksTo(top);
+            return n <= 2 && hopAlong() + hopSpeed() * n < .7;
         }
 
         private static void hopAim() {
-            Direction out = bridgeAim.outward();
-            var face = new BridgeAim.Face(hopEnd, out);
             Vec3 eye = runner.getEyePosition();
-            Vec3 to = Vec3.atCenterOf(hopEnd).add(out.getUnitVec3().scale(.5)).subtract(eye);
-            float offset = -to.dot(out.getUnitVec3()) > .1
-                    ? Mth.wrapDegrees((float)Math.toDegrees(Math.atan2(-to.x, to.z)) - placementYaw)
-                    : Mth.wrapDegrees(runner.getYRot() - placementYaw);
-            float yaw = near(runner.getYRot(), placementYaw + Mth.clamp(offset, -20f, 20f));
-            float pitch = bridgeAim.pitch(world, runner, eye, face, rot(0, yaw), hopHeight, runner.getXRot());
+            var face = hopIndex < hopOrder.length ? new BridgeAim(hopLedge, hopOut, Vec3.ZERO).speedFace(hopOrder[hopIndex]) : null;
+            float yaw = near(runner.getYRot(), hopOut.toYRot() + 180 + hopBias);
+            float pitch = face == null ? Float.NaN : bridgeAim.pitch(world, runner, eye, face, rot(0, yaw), hopHeight, runner.getXRot());
             hopFace = Float.isFinite(pitch) ? face : null;
             if (hopFace == null) pitch = Mth.clamp(runner.getXRot(), 74, 84);
             sweep.begin(sample, STEP, runner.getYRot(), runner.getXRot(), yaw, pitch);
             sweep.useEvenSpeed();
         }
 
+        private static int hopSide() {
+            Vec3 unit = hopOut.getUnitVec3();
+            Vec3 cross = new Vec3(-unit.z, 0, unit.x);
+            double error = runner.position().subtract(Vec3.atCenterOf(hopEnd)).dot(cross)
+                    + 3 * runner.getDeltaMovement().dot(cross);
+            if (Math.abs(error) < .1) return 0;
+            double yaw = Math.toRadians(runner.getYRot());
+            double left = Math.cos(yaw) * cross.x + Math.sin(yaw) * cross.z;
+            if (Math.abs(left) < .3) return 0;
+            return -error * left > 0 ? 1 : -1;
+        }
+
+        private static boolean hopKey(KeyMapping key, net.minecraft.client.Options options) {
+            if (key == options.keyJump) return hopJump;
+            double angle = Math.abs(Mth.wrapDegrees(runner.getYRot() - hopOut.toYRot()));
+            if (key == options.keyUp || key == options.keySprint) return angle < 60;
+            if (key == options.keyDown) return angle > 120;
+            int side = hopSide();
+            return key == options.keyLeft ? side > 0 : side < 0;
+        }
+
         private static void hopUse(Minecraft client) {
-            if (hopFace == null || hop > 2 || lastUseTick == clientTick || !held()) return;
+            if (hopFace == null || hop == 4 || lastUseTick == clientTick || !held()) return;
             if (client.player.isUsingItem() || client.gui.overlay() != null || client.options.keyUse.isDown()) return;
             BlockPos dest = hopFace.destination();
             if (runner.getBoundingBox().intersects(new AABB(dest))) return;
@@ -4968,7 +5049,8 @@ public final class SpeedTelly extends Extension {
             if (after.equals(before) || after.getCollisionShape(world, dest).isEmpty()) return;
             if (changeBlocks) blockStacks.placed(runner.getInventory(), clientTick, runner.getAbilities().instabuild);
             targetFace = hopFace;
-            hopEnd = dest;
+            if (hopOrder[hopIndex] != 4) hopEnd = dest;
+            hopIndex++;
             hopFace = null;
         }
 

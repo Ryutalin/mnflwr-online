@@ -23,7 +23,7 @@ import wtf.opal.event.impl.game.player.interaction.ItemUseEvent;
 import wtf.opal.event.impl.game.player.interaction.block.BlockPlacedEvent;
 import wtf.opal.event.impl.render.RenderWorldEvent;
 import wtf.opal.event.subscriber.Subscribe;
-import wtf.opal.mixin.MinecraftClientAccessor;
+import wtf.opal.mixin.MinecraftAccessor;
 import wtf.opal.utility.player.InputUtility;
 import wtf.opal.utility.player.RaycastUtility;
 
@@ -169,7 +169,7 @@ public final class GodBridge extends Extension {
 
         final FastUseModule fastUse = OpalClient.getInstance().getModuleRepository().getModule(FastUseModule.class);
         if (fastUse == null || !fastUse.isEnabled()) {
-            ((MinecraftClientAccessor) mc).setRightClickDelay(0);
+            ((MinecraftAccessor) mc).setRightClickDelay(0);
         }
     }
 
